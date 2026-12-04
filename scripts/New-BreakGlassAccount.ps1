@@ -77,7 +77,7 @@
 
 .NOTES
     Script Name  : New-BreakGlassAccount.ps1
-    Version      : 1.0.0
+    Version      : 1.0.1
     Author       : John O'Neill Sr.
     Company      : Azure Innovators
     Website      : https://www.azureinnovators.com
@@ -95,6 +95,9 @@
     - Afterwards, remove the Graph consent this sign-in added: Remove-GraphConsentGrant.ps1
 
     Change Log:
+    v1.0.1 - 2026-12-04 - The Temporary Access Pass warning now gives the current Entra admin
+                          center guidance (search for Authentication methods); the
+                          Protection menu it named no longer exists.
     v1.0.0 - 2026-12-04 - Initial release.
 #>
 
@@ -248,7 +251,7 @@ if ($user -and -not $NoTap -and $PSCmdlet.ShouldProcess($UserPrincipalName, "Iss
         Write-Host "Don't save it or send it anywhere. Use it now, in an InPrivate window, at https://mysignins.microsoft.com/security-info" -ForegroundColor Yellow
         $tap = $null
     } catch {
-        Write-Warning "Couldn't issue a Temporary Access Pass: $($_.Exception.Message) Enable Temporary Access Pass in Entra admin center > Protection > Authentication methods > Policies, for this account or $GroupName, then run again."
+        Write-Warning "Couldn't issue a Temporary Access Pass: $($_.Exception.Message) Enable Temporary Access Pass in the Authentication methods policy (search the Entra admin center for 'Authentication methods'), for this account or $GroupName, then run again."
     }
 }
 #endregion

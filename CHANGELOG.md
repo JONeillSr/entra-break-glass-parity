@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0] - 2026-12-04
 
 ### Added
-- `scripts/New-BreakGlassAccount.ps1` v1.0.0: creates a cloud-only break-glass account with
+- `scripts/New-BreakGlassAccount.ps1` v1.0.1: creates a cloud-only break-glass account with
   an unknown random password, adds it to the emergency access group, assigns permanent active
   Global Administrator, and issues a one-use Temporary Access Pass for FIDO2 registration.
 - `scripts/Compare-AdminAccess.ps1` v1.0.6: read-only comparison of the original
