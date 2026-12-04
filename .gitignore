@@ -1,0 +1,24 @@
+# Comparison reports: contain account names, object IDs, subscriptions and billing accounts
+AdminAccess-Compare-*.csv
+AdminAccess-Compare-*.pdf
+AdminAccess-Compare-*.html
+*.csv
+
+# Secrets
+*.secret
+*.pfx
+*.pem
+*.key
+.env
+
+# Logs and temp files
+*.log
+*.tmp
+*.bak
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
