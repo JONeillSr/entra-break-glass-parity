@@ -19,7 +19,7 @@ workstation (PAW).**
 | Script | What it does | Run as | Changes anything? |
 |---|---|---|---|
 | `scripts/New-BreakGlassAccount.ps1` | Creates a cloud-only `.onmicrosoft.com` account with an unknown random password, adds it to the emergency access group, assigns permanent active Global Administrator, issues a one-use Temporary Access Pass, and prints the manual Azure and billing steps | Privileged Role Administrator or Global Administrator | Yes. Supports `-WhatIf` and asks for confirmation |
-| `scripts/Compare-AdminAccess.ps1` | Compares the original administrator with each break-glass account: Entra roles, Azure RBAC, billing roles, Exchange role groups, ownership, and sign-in readiness (FIDO2 keys, Conditional Access). Writes a CSV and a color-coded PDF | The original administrator, or an account that can read everything it holds | No. Read-only |
+| `scripts/Compare-AdminAccess.ps1` | Compares the original administrator with each break-glass account: Entra roles, Azure RBAC, billing roles, Exchange role groups, ownership, and sign-in readiness (FIDO2 keys, password reset scope, password expiry, Conditional Access). Writes a CSV and a color-coded PDF | The original administrator, or an account that can read everything it holds | No. Read-only |
 | `scripts/Remove-GraphConsentGrant.ps1` | Removes the delegated consent grants that Microsoft Graph PowerShell and Graph Explorer collect, for you, other users, or tenant-wide | Cloud Application Administrator or Privileged Role Administrator | Yes. Supports `-WhatIf` and asks for confirmation |
 
 ## Requirements

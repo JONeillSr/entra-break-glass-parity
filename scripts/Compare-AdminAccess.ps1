@@ -36,8 +36,10 @@
 
     4. Checks that each break-glass account can actually sign in during an emergency
        (Readiness area): account enabled, cloud-only, .onmicrosoft.com domain, Global
-       Administrator active and permanent, FIDO2 security keys registered, and which enabled
-       Conditional Access policies apply to it.
+       Administrator active and permanent, FIDO2 security keys registered, password reset
+       (self-service password reset for administrators, and whether the account is in scope of
+       the user password reset policy), password expiry, and which enabled Conditional Access
+       policies apply to it.
 
     5. Prints a summary per break-glass account with the fix for each gap, writes the full
        comparison to a CSV file, and creates a color-coded PDF summary beside it:
@@ -123,7 +125,7 @@
 
 .NOTES
     Script Name  : Compare-AdminAccess.ps1
-    Version      : 1.0.6
+    Version      : 1.0.7
     Author       : John O'Neill Sr.
     Company      : Azure Innovators
     Website      : https://www.azureinnovators.com
@@ -134,7 +136,7 @@
     - Microsoft.Graph.Authentication module: Install-Module Microsoft.Graph.Authentication
     - Graph delegated scopes (read-only, requested at sign-in): User.Read.All,
       Directory.Read.All, RoleManagement.Read.Directory, Application.Read.All, Policy.Read.All,
-      UserAuthenticationMethod.Read.All
+      UserAuthenticationMethod.Read.All, AuditLog.Read.All (password reset registration report)
     - AzureRbac and Billing areas: Az.Accounts and Az.Resources modules
     - Exchange area: ExchangeOnlineManagement module
     - PDF summary: Microsoft Edge (prints the report in headless mode). Without Edge the
@@ -145,6 +147,15 @@
       consent. Review that grant afterwards if you keep it minimal.
 
     Change Log:
+    v1.0.7 - 2026-12-04 - Readiness checks password reset and password expiry. Admin password
+                          reset that is still on is a Warning. An account in scope of the user
+                          password reset policy is a Gap when it isn't registered for it:
+                          turning off admin password reset doesn't take administrators out of
+                          that policy, and its sign-ins stop at a registration prompt it can't
+                          complete (error 50125). A password that can expire is a Gap when the
+                          domain sets an expiry and a Warning when the tenant never expires
+                          passwords today. Adds the AuditLog.Read.All scope for the password
+                          reset registration report.
     v1.0.6 - 2026-12-03 - An Azure role the break-glass account can grant itself (it holds
                           Owner, User Access Administrator or Role Based Access Control
                           Administrator at or above the scope) is now Info, with the command
@@ -223,17 +234,19 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '1.0.6'
+$ScriptVersion = '1.0.7'
 $RequestedArea = $Area
 $G = 'https://graph.microsoft.com/v1.0'
 $GlobalAdminTemplateId = '62e90394-69f5-4237-9190-012177145e10'
 $PhishingResistantStrengthId = '00000000-0000-0000-0000-000000000004'   # built-in "Phishing-resistant MFA" strength
 $GraphScopes = @('User.Read.All', 'Directory.Read.All', 'RoleManagement.Read.Directory', 'Application.Read.All',
-    'Policy.Read.All', 'UserAuthenticationMethod.Read.All')
+    'Policy.Read.All', 'UserAuthenticationMethod.Read.All', 'AuditLog.Read.All')
 
 $script:Notes = [System.Collections.Generic.List[string]]::new()
 $script:NameCache = @{}
 $script:ArmRoleNames = @{}
+$script:AdminSspr = $null
+$script:DomainExpiry = @{}
 
 #region Helpers
 
@@ -595,6 +608,36 @@ function Get-ReadinessRow($User, $EntraItems, [string]$Upn) {
     }
     catch { & $row 'Review' 'FIDO2 security keys' "Could not read: $($_.Exception.Message)" 'Check Authentication methods for the account in the Entra admin center.' }
 
+    # Password reset: turning off admin password reset doesn't take administrators out of the
+    # user policy; in its scope they're sent to a registration prompt they can't complete
+    if ($null -ne $script:AdminSspr) {
+        if ($script:AdminSspr) { & $row 'Warning' 'Admin password reset' 'On for administrators (AllowedToUseSSPR is True)' 'Update-MgPolicyAuthorizationPolicy -AllowedToUseSSPR:$false (scope Policy.ReadWrite.Authorization)' }
+        else { & $row 'Ready' 'Admin password reset' 'Off for administrators' '' }
+    }
+    $ssprFix = "Take $upn out of the user password reset policy: set it to None, or to Selected with one group that leaves administrators out (the policy takes one group and no exclusions). Changes can take up to an hour."
+    try {
+        $reg = Invoke-MgGraphRequest -Method GET -OutputType PSObject -Uri "$G/reports/authenticationMethods/userRegistrationDetails/$($User.id)"
+        $asOf = if ($reg.lastUpdatedDateTime) { " (report as of $($reg.lastUpdatedDateTime))" } else { '' }
+        if ($reg.isSsprEnabled -and -not $reg.isSsprRegistered) { & $row 'Gap' 'Password reset scope' "In scope of password reset but can't register for it; sign-ins stop at a registration prompt (error 50125)$asOf" $ssprFix }
+        elseif ($reg.isSsprEnabled) { & $row 'Warning' 'Password reset scope' "In scope of password reset and registered for it$asOf" $ssprFix }
+        else { & $row 'Ready' 'Password reset scope' "Not in scope of password reset$asOf" '' }
+    }
+    catch { & $row 'Review' 'Password reset scope' "Could not read the registration report: $($_.Exception.Message)" "Check the Password reset Properties page. $ssprFix" }
+
+    # Password expiry
+    $expiryFix = "Update-MgUser -UserId $upn -PasswordPolicies DisablePasswordExpiration"
+    if ("$($User.passwordPolicies)" -match 'DisablePasswordExpiration') { & $row 'Ready' 'Password expiry' 'Never expires (account setting)' '' }
+    else {
+        $domain = $upn.Split('@')[-1]
+        if (-not $script:DomainExpiry.ContainsKey($domain)) {
+            $script:DomainExpiry[$domain] = try { [long](Invoke-MgGraphRequest -Method GET -OutputType PSObject -Uri "$G/domains/$domain").passwordValidityPeriodInDays } catch { $null }
+        }
+        $days = $script:DomainExpiry[$domain]
+        if ($null -eq $days) { & $row 'Warning' 'Password expiry' "Can expire; the domain's expiry policy could not be read" $expiryFix }
+        elseif ($days -lt 2147483647) { & $row 'Gap' 'Password expiry' "Expires after $days days; a password nobody uses won't get changed" $expiryFix }
+        else { & $row 'Warning' 'Password expiry' 'Follows the tenant policy (never expires today)' $expiryFix }
+    }
+
     $groupIds = @(Invoke-GraphGet "$G/users/$($User.id)/transitiveMemberOf?`$select=id" | ForEach-Object { $_.id } | Where-Object { $_ })
     $roleIds = @($EntraItems | Where-Object Type -eq 'Active' | ForEach-Object TemplateId | Where-Object { $_ })
     $applied = 0
@@ -826,7 +869,7 @@ finally { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinu
     $accounts = [ordered]@{}
     foreach ($upn in @($ReferenceUpn) + $BreakGlassUpn) {
         $accounts[$upn] = Invoke-MgGraphRequest -Method GET -OutputType PSObject `
-            -Uri "$G/users/$([uri]::EscapeDataString($upn))?`$select=id,userPrincipalName,displayName,accountEnabled,onPremisesSyncEnabled"
+            -Uri "$G/users/$([uri]::EscapeDataString($upn))?`$select=id,userPrincipalName,displayName,accountEnabled,onPremisesSyncEnabled,passwordPolicies"
     }
     if ($BreakGlassUpn.Count -lt 2) { Add-Note 'Microsoft recommends at least two break-glass accounts.' }
 
@@ -912,6 +955,8 @@ finally { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinu
 
     if ($Area -contains 'Readiness') {
         $script:CaPolicies = @(Invoke-GraphGet "$G/identity/conditionalAccess/policies")
+        try { $script:AdminSspr = [bool](Invoke-MgGraphRequest -Method GET -OutputType PSObject -Uri "$G/policies/authorizationPolicy").allowedToUseSSPR }
+        catch { $script:AdminSspr = $null; Add-Note "Admin password reset setting could not be read: $($_.Exception.Message)" }
     }
 
     # Collect
